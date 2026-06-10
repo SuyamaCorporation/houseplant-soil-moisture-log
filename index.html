@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>観葉植物 土壌湿度ログ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>:focus-visible{outline:2px solid #16a34a;outline-offset:2px}</style>
+</head>
+<body class="bg-emerald-50 text-slate-800 min-h-screen">
+<div class="max-w-4xl mx-auto p-4">
+<header class="mb-4">
+  <h1 class="text-2xl font-bold">観葉植物 土壌湿度ログ</h1>
+  <p class="text-sm text-slate-600">湿度 3 段（乾/やや乾/湿）で記録し水やり判断ガイドを表示します（最大 30 鉢）</p>
+</header>
+
+<section class="bg-white rounded-lg shadow p-4 mb-4">
+  <h2 class="font-semibold mb-2">鉢を追加</h2>
+  <div class="flex flex-wrap gap-2 items-end">
+    <div class="grow">
+      <label class="text-xs text-slate-500" for="presetSel">プリセット</label>
+      <select id="presetSel" class="block w-full border rounded py-1.5 px-2" aria-label="植物プリセット"></select>
+    </div>
+    <div class="grow">
+      <label class="text-xs text-slate-500" for="nick">ニックネーム（任意）</label>
+      <input id="nick" class="block w-full border rounded py-1.5 px-2" placeholder="例: 玄関のモンステラ" aria-label="ニックネーム">
+    </div>
+    <button id="add" class="px-4 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700" aria-label="鉢を追加">追加</button>
+  </div>
+  <details class="mt-2 text-sm">
+    <summary class="cursor-pointer text-emerald-700">カスタム植物を追加</summary>
+    <div class="mt-2 flex gap-2 flex-wrap">
+      <input id="cname" class="border rounded py-1.5 px-2 grow" placeholder="植物名" aria-label="カスタム植物名">
+      <input id="cfreq" class="border rounded py-1.5 px-2 w-32" placeholder="例: 週1" aria-label="推奨頻度">
+      <button id="cadd" class="px-3 py-1.5 bg-slate-700 text-white rounded">追加</button>
+    </div>
+  </details>
+</section>
+
+<section id="pots" class="space-y-4"></section>
+
+<section class="bg-white rounded-lg shadow p-4 my-4">
+  <h2 class="font-semibold mb-2">プリセット別 水やり推奨頻度（参考）</h2>
+  <table class="w-full text-sm">
+    <thead><tr class="text-left border-b"><th class="py-1">植物</th><th>推奨頻度</th></tr></thead>
+    <tbody id="ref"></tbody>
+  </table>
+</section>
+</div>
+
+<script>
+const KEY='plant-moist-v1';
+const PRESETS=[
+  ['モンステラ','週1'],['パキラ','週1'],['サンスベリア','月2回'],['ポトス','週1〜2'],
+  ['サボテン','月2回'],['多肉','月2回'],['ガジュマル','週1'],['フィカス','週1'],
+  ['カラテア','週2'],['アグラオネマ','週1'],['ペペロミア','週1'],['シェフレラ','週1'],
+  ['ドラセナ','週1'],['アロエ','月2回'],['ユッカ','月2回'],['コーヒーノキ','週1〜2'],
+  ['オリーブ','週1'],['エバーフレッシュ','週2'],['テーブルヤシ','週1〜2'],['サンセベリア','月2回']
+];
+const LEVELS=[['dry','乾','#ef4444'],['mid','やや乾','#facc15'],['wet','湿','#3b82f6']];
+
+const $=id=>document.getElementById(id);
+function loadAll(){try{return JSON.parse(localStorage.getItem(KEY)||'{}');}catch{return {};}}
+function save(d){localStorage.setItem(KEY,JSON.stringify(d));}
+let store=loadAll();
+if(!store.customs) store.customs=[];
+if(!store.pots) store.pots=[];
+
+function allPresets(){return [...PRESETS, ...store.customs];}
+
+function renderPresetSel(){
+  $('presetSel').innerHTML=allPresets().map(([n,f])=>`<option value="${n}">${n}（${f}）</option>`).join('');
+}
+function renderRef(){
+  $('ref').innerHTML=allPresets().map(([n,f])=>`<tr class="border-b"><td class="py-1">${n}</td><td>${f}</td></tr>`).join('');
+}
+function todayKey(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function freqOf(name){const r=allPresets().find(x=>x[0]===name);return r?r[1]:'-';}
+
+function guideOf(p){
+  const last=Object.entries(p.log).sort((a,b)=>b[0].localeCompare(a[0]))[0];
+  if(!last) return ['記録なし — まず湿度を 1 回記録','text-slate-500'];
+  const [,lvl]=last;
+  if(lvl==='dry') return ['乾燥 — 水やり推奨','text-red-600 font-semibold'];
+  if(lvl==='mid') return ['やや乾燥 — 様子見 or 軽く水やり','text-yellow-700'];
+  return ['湿潤 — 水やり不要（過湿注意）','text-blue-700'];
+}
+function sparkline(p){
+  const days=[];const now=new Date();
+  for(let i=29;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');days.push([k,p.log[k]]);}
+  const w=300,h=40,step=w/29;
+  const yMap={dry:32,mid:18,wet:4};
+  const pts=days.map((d,i)=>d[1]?`${i*step},${yMap[d[1]]}`:null).filter(Boolean).join(' ');
+  const dots=days.map((d,i)=>d[1]?`<circle cx="${i*step}" cy="${yMap[d[1]]}" r="2.5" fill="${LEVELS.find(L=>L[0]===d[1])[2]}"/>`:'').join('');
+  return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-10"><polyline points="${pts}" fill="none" stroke="#10b981" stroke-width="1.5"/>${dots}</svg>`;
+}
+
+function renderPots(){
+  if(store.pots.length===0){$('pots').innerHTML='<div class="bg-white rounded-lg shadow p-4 text-slate-500">まだ鉢が登録されていません。上から追加してください。</div>';return;}
+  $('pots').innerHTML=store.pots.map((p,i)=>{
+    const [gtxt,gcls]=guideOf(p);
+    const t=todayKey();const today=p.log[t]||'';
+    return `<div class="bg-white rounded-lg shadow p-4">
+      <div class="flex justify-between items-start gap-2 mb-2">
+        <div>
+          <div class="font-semibold text-lg">${p.nick||p.name}</div>
+          <div class="text-xs text-slate-500">${p.name} ・ 推奨: ${freqOf(p.name)}</div>
+        </div>
+        <button data-i="${i}" class="rm text-red-500 text-sm" aria-label="削除">削除</button>
+      </div>
+      <div class="text-sm mb-2">今日の湿度:</div>
+      <div class="flex gap-2 mb-3" role="group" aria-label="土壌湿度">
+        ${LEVELS.map(([id,lab,c])=>`<button data-i="${i}" data-lvl="${id}" class="lvl flex-1 py-2 rounded border ${today===id?'text-white':''}" style="${today===id?`background:${c};border-color:${c}`:''}" aria-label="${lab}">${lab}</button>`).join('')}
+      </div>
+      <div class="text-sm ${gcls} mb-2">${gtxt}</div>
+      <div class="text-xs text-slate-500 mb-1">30 日推移</div>
+      ${sparkline(p)}
+    </div>`;
+  }).join('');
+  document.querySelectorAll('.lvl').forEach(b=>b.addEventListener('click',()=>{
+    const i=+b.dataset.i;const lvl=b.dataset.lvl;
+    store.pots[i].log[todayKey()]=lvl;
+    save(store);renderPots();
+  }));
+  document.querySelectorAll('.rm').forEach(b=>b.addEventListener('click',()=>{
+    if(!confirm('削除しますか？')) return;
+    store.pots.splice(+b.dataset.i,1);save(store);renderPots();
+  }));
+}
+
+$('add').addEventListener('click',()=>{
+  if(store.pots.length>=30){alert('最大 30 鉢です');return;}
+  const name=$('presetSel').value;const nick=$('nick').value.trim();
+  store.pots.push({name,nick,log:{}});save(store);$('nick').value='';renderPots();
+});
+$('cadd').addEventListener('click',()=>{
+  const n=$('cname').value.trim();const f=$('cfreq').value.trim()||'-';
+  if(!n){alert('植物名を入力');return;}
+  store.customs.push([n,f]);save(store);$('cname').value='';$('cfreq').value='';
+  renderPresetSel();renderRef();
+});
+renderPresetSel();renderRef();renderPots();
+</script>
+</body>
+</html>
